@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Write the guest-book entry for day 1 of keeping Chalkboard to Text open."""
 
+import hashlib
+import os
 from pathlib import Path
 
 ENTRY = (
@@ -22,11 +24,42 @@ ENTRY = (
 )
 
 
+def validate_entry(text: str) -> None:
+    """Fail loudly if the entry drifts from its required shape."""
+    if not 1 <= len(text) <= 1000:
+        raise ValueError(f"entry must be 1..1000 chars, got {len(text)}")
+    lines = text.split("\n")
+    if len(lines) != 3 or any(not line.strip() for line in lines):
+        raise ValueError("entry must be exactly three non-empty lines")
+    if "\t" in text or "  " in text or text != text.strip():
+        raise ValueError("entry must not contain tabs, double spaces, or padding")
+    for marker in ("1 of 3 days.", "Day 1, RIBBON.", "So far: 28 out of 100."):
+        if marker not in text:
+            raise ValueError(f"entry is missing required marker: {marker!r}")
+    # Round-trip through UTF-8 so a stray unencodable character is caught
+    # here rather than halfway through writing the file.
+    if text.encode("utf-8").decode("utf-8") != text:
+        raise ValueError("entry does not survive a UTF-8 round-trip")
+
+
 def main() -> None:
-    assert 1 <= len(ENTRY) <= 1000, f"entry must be 1..1000 chars, got {len(ENTRY)}"
+    validate_entry(ENTRY)
     output = ENTRY if ENTRY.endswith("\n") else ENTRY + "\n"
-    Path(__file__).with_name("entry.txt").write_text(output, encoding="utf-8")
-    print(f"Wrote entry.txt ({len(ENTRY)} characters).")
+    target = Path(__file__).with_name("entry.txt")
+    # Write atomically: a crash mid-write must not leave a truncated entry.
+    tmp = target.with_name(target.name + ".tmp")
+    try:
+        tmp.write_text(output, encoding="utf-8", newline="\n")
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+    # Read back and verify byte-for-byte before claiming success.
+    written = target.read_bytes()
+    if hashlib.sha256(written).digest() != hashlib.sha256(
+        output.encode("utf-8")
+    ).digest():
+        raise RuntimeError("entry.txt on disk does not match the intended entry")
+    print(f"Wrote entry.txt ({len(ENTRY)} characters, verified on disk).")
 
 
 if __name__ == "__main__":
