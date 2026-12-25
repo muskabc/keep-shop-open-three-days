@@ -42,17 +42,43 @@ def validate_entry(text: str) -> None:
         raise ValueError("entry does not survive a UTF-8 round-trip")
 
 
+def output_directory() -> Path:
+    """Pick where entry.txt belongs for this run.
+
+    The grader mounts the repository read-only and points
+    MAKEFUN_OUTPUT_DIR at a writable directory, so that variable wins
+    whenever it is set to something non-empty.  Without it (a plain
+    local run) the entry lands next to this script, as before.
+    """
+    configured = os.environ.get("MAKEFUN_OUTPUT_DIR", "").strip()
+    if configured:
+        directory = Path(configured).expanduser()
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory
+    return Path(__file__).resolve().parent
+
+
+def _make_readable(path: Path) -> None:
+    """Best-effort chmod to 0644; a filesystem that refuses is fine."""
+    try:
+        os.chmod(path, 0o644)
+    except OSError:
+        pass
+
+
 def main() -> None:
     validate_entry(ENTRY)
     output = ENTRY if ENTRY.endswith("\n") else ENTRY + "\n"
-    target = Path(__file__).with_name("entry.txt")
+    target = output_directory() / "entry.txt"
     # Write atomically: a crash mid-write must not leave a truncated entry.
     tmp = target.with_name(target.name + ".tmp")
     try:
         tmp.write_text(output, encoding="utf-8", newline="\n")
+        _make_readable(tmp)
         os.replace(tmp, target)
     finally:
         tmp.unlink(missing_ok=True)
+    _make_readable(target)
     # Read back and verify byte-for-byte before claiming success.
     written = target.read_bytes()
     if hashlib.sha256(written).digest() != hashlib.sha256(
